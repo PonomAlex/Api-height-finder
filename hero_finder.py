@@ -1,75 +1,58 @@
-"""Поиск самого высокого супергероя по полу и наличию работы (данные superhero-api)."""
-
-from __future__ import annotations
-
-import json
 import re
-from typing import Any
-from urllib.error import URLError
-from urllib.request import urlopen
+import requests
 
-API_ALL_URL = "https://akabab.github.io/superhero-api/api/all.json"
+URL = "https://akabab.github.io/superhero-api/api/all.json"
 
 
-def _parse_height_cm(appearance: dict[str, Any]) -> float | None:
-    parts = appearance.get("height") or []
-    if len(parts) < 2:
-        return None
-    cm_raw = str(parts[1]).strip()
-    if cm_raw in {"", "-", "0 cm"}:
-        return None
-    m = re.match(r"^([\d.]+)\s*cm$", cm_raw)
-    return float(m.group(1)) if m else None
+def load_all_heroes():
+    resp = requests.get(URL, timeout=30)
+    resp.raise_for_status()
+    return resp.json()
 
 
-def _occupation_has_job(work: dict[str, Any]) -> bool:
-    occ = str(work.get("occupation") or "").strip()
-    return occ not in {"", "-"}
-
-
-def _gender_matches(hero_gender: str | None, requested: str) -> bool:
-    if hero_gender is None:
+def same_gender(hero, needed_gender):
+    gender = hero.get("appearance", {}).get("gender")
+    if gender is None:
         return False
-    return hero_gender.strip().lower() == requested.strip().lower()
+    return gender.lower() == needed_gender.lower()
 
 
-def find_tallest_hero(gender: str, has_job: bool, *, api_url: str = API_ALL_URL) -> dict[str, Any] | None:
-    """
-    Загружает каталог героев и возвращает самого высокого по росту (см из поля appearance.height),
-    удовлетворяющего фильтрам.
+def has_work_status(hero, need_job):
+    occupation = hero.get("work", {}).get("occupation", "-")
+    actually_has_job = occupation != "-"
+    return actually_has_job == need_job
 
-    Пол сравнивается без учёта регистра (как в API: Male, Female).
 
-    Работа: True — occupation не пустое и не '-'; False — пустое или '-'.
+def get_height_cm(hero):
+    height = hero.get("appearance", {}).get("height")
+    if not height or len(height) < 2:
+        return None
+    raw = height[1]
 
-    Если подходящих героев с известным ростом нет, возвращает None.
-    """
-    try:
-        with urlopen(api_url, timeout=30) as resp:
-            payload = resp.read()
-    except URLError:
-        raise
+    match_cm = re.match(r"^([\d.]+)\s*cm$", raw)
+    if match_cm:
+        return float(match_cm.group(1))
 
-    heroes: list[dict[str, Any]] = json.loads(payload.decode("utf-8"))
+    match_m = re.match(r"^([\d.]+)\s*meters$", raw)
+    if match_m:
+        return float(match_m.group(1)) * 100
 
-    best: dict[str, Any] | None = None
-    best_cm: float | None = None
+    return None
 
-    for hero in heroes:
-        appearance = hero.get("appearance") or {}
-        work = hero.get("work") or {}
 
-        if not _gender_matches(appearance.get("gender"), gender):
+def find_tallest_hero(gender, need_job):
+    heroes = load_all_heroes()
+    tallest = None
+    tallest_cm = -1.0
+    for h in heroes:
+        if not same_gender(h, gender):
             continue
-        if _occupation_has_job(work) != has_job:
+        if not has_work_status(h, need_job):
             continue
-
-        cm = _parse_height_cm(appearance)
-        if cm is None:
+        h_cm = get_height_cm(h)
+        if h_cm is None:
             continue
-
-        if best_cm is None or cm > best_cm:
-            best_cm = cm
-            best = hero
-
-    return best
+        if h_cm > tallest_cm:
+            tallest_cm = h_cm
+            tallest = h
+    return tallest
